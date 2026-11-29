@@ -131,7 +131,7 @@ class ResumeGenerator:
     <h2>Education</h2>
     <p class="section-p">{edu_str}</p>
 
-    <h2>Certifications & Training</h2>
+    <h2>Coursework & Technical Training</h2>
     <ul>{certs_html}</ul>
 </body>
 </html>

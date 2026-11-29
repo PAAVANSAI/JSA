@@ -45,7 +45,7 @@ class Settings(BaseModel):
     telegram_chat_id: Optional[str] = os.getenv("TELEGRAM_CHAT_ID")
     
     # Filtering & Rules
-    max_job_age_hours: int = 24
+    max_job_age_hours: int = int(os.getenv("MAX_JOB_AGE_HOURS", "48"))
     min_match_score: float = float(os.getenv("MIN_MATCH_SCORE", "60.0"))
     auto_generate_resume: bool = True
 

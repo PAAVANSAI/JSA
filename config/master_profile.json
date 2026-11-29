@@ -4,27 +4,35 @@
     "email": "charugundlapaavansai@gmail.com",
     "phone": "+91 9347741014",
     "location": "Hyderabad, Telangana, India",
-    "linkedin": "https://linkedin.com/in/charugundla-paavan-sai",
-    "github": "https://github.com/charugundla-paavan-sai"
+    "linkedin": "https://www.linkedin.com/in/paavan-sai/",
+    "github": "https://github.com/PAAVANSAI"
   },
   "target_roles": [
     "AWS Engineer",
     "DevOps Engineer",
+    "AWS DevOps Engineer",
     "Cloud Engineer",
-    "AWS Fresher",
-    "DevOps Fresher",
-    "Junior DevOps Engineer",
+    "Cloud Operations Engineer",
     "AWS Cloud Support Engineer",
-    "Cloud Infrastructure Engineer",
-    "Site Reliability Engineer (Entry Level)",
-    "Build and Release Engineer"
+    "Site Reliability Engineer (SRE)",
+    "Platform Engineer",
+    "Infrastructure Engineer",
+    "Linux System Administrator",
+    "Junior DevOps Engineer",
+    "AWS Fresher",
+    "DevOps Trainee"
   ],
   "target_locations": [
     "Hyderabad",
     "Bengaluru",
-    "Remote",
     "Pune",
-    "Chennai"
+    "Chennai",
+    "Mumbai",
+    "Delhi NCR",
+    "Noida",
+    "Gurugram",
+    "Remote",
+    "India"
   ],
   "experience_level": {
     "years_experience": 1.0,
@@ -106,7 +114,7 @@
   ],
   "certifications": [
     {
-      "name": "AWS Cloud Practitioner Essentials",
+      "name": "AWS Cloud Practitioner Essentials (Coursework — Actively Preparing for AWS Exam)",
       "issuer": "Coursera",
       "year": "2024"
     },

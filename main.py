@@ -102,7 +102,7 @@ def run():
 
     # Execution cycle
     if args.sweep_all:
-        print("🔍 Executing multi-query sweep across 5 AWS/DevOps entry-level search sets...")
+        print("🔍 Executing parallel multi-layer sweep (ATS Career Pages, LinkedIn Real-Time & #Hiring Posts, Indeed, Naukri, Glassdoor, Internshala & Remote Portals)...")
         summary = inbox.run_sweep()
     else:
         summary = inbox.run_cycle(keywords=args.keywords, locations=args.locations)

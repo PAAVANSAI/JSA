@@ -130,23 +130,23 @@ class Deduplicator:
 
         return False
 
-    def deduplicate_batch(self, raw_jobs: List[JobPost]) -> List[JobPost]:
+    def deduplicate_batch(self, raw_jobs: List[JobPost], max_age_hours: int = 48) -> List[JobPost]:
         """
-        Filters out any jobs older than 24 hours AND any jobs already sent to the user.
+        Filters out any jobs older than max_age_hours AND any jobs already sent to the user.
         Selects the authoritative best link for duplicates within the current batch.
         """
         cluster: Dict[str, JobPost] = {}
 
         for job in raw_jobs:
-            # 1. Age cutoff: Strictly ignore if older than 24 hours
+            # 1. Age cutoff: Strictly ignore if older than max_age_hours
             if job.posted_date:
                 try:
                     if job.posted_date.tzinfo is not None:
-                        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+                        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
                         if job.posted_date < cutoff:
                             continue
                     else:
-                        cutoff = datetime.now() - timedelta(hours=24)
+                        cutoff = datetime.now() - timedelta(hours=max_age_hours)
                         if job.posted_date < cutoff:
                             continue
                 except Exception:

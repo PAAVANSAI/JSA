@@ -178,12 +178,12 @@ class PDFResumeBuilder:
             elements.append(Paragraph(f"• {proj.get('description')}", bullet_style))
             elements.append(Spacer(1, 2))
 
-        # 6. Education & Certifications
-        elements.append(Paragraph("EDUCATION & CERTIFICATIONS", h2_style))
+        # 6. Education & Training
+        elements.append(Paragraph("EDUCATION & TECHNICAL TRAINING", h2_style))
         edu = p.get('education', [{}])[0]
         elements.append(Paragraph(f"<b>{edu.get('degree')}</b>, {edu.get('institution')} ({edu.get('graduation_year')}) — CGPA: {edu.get('cgpa')}", body_style))
         certs = [f"{c.get('name')} ({c.get('issuer')})" for c in p.get('certifications', [])]
-        elements.append(Paragraph(f"<b>Certifications:</b> {', '.join(certs)}", body_style))
+        elements.append(Paragraph(f"<b>Coursework & Training:</b> {', '.join(certs)}", body_style))
 
         # Build PDF
         doc.build(elements)

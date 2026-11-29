@@ -9,7 +9,10 @@ class CompanyIntelligence:
     TIER_1_FIRMS = [
         "microsoft", "google", "amazon", "aws", "oracle", "salesforce", "servicenow",
         "apple", "uber", "de shaw", "arcesium", "factset", "pegasystems", "broadridge",
-        "epam", "virtusa", "darwinbox", "highradius", "zenoti", "keka", "cred", "razorpay"
+        "epam", "virtusa", "darwinbox", "highradius", "zenoti", "keka", "cred", "razorpay",
+        "swiggy", "meesho", "paytm", "freshworks", "databricks", "cloudflare", "datadog",
+        "mongodb", "elastic", "gitlab", "stripe", "rubrik", "zscaler", "okta", "netskope",
+        "commvault", "twilio", "druva", "grafana", "hackerrank", "inmobi", "linear"
     ]
 
     @classmethod

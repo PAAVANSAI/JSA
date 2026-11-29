@@ -22,6 +22,8 @@ class JobPost(BaseModel):
     scam_score: float = 0.0          # 0.0 = safe, 1.0 = definite scam
     scam_reasons: List[str] = Field(default_factory=list)
     match_score: float = 0.0         # 0.0 to 100.0 against master_profile
+    matched_skills: List[str] = Field(default_factory=list)
+    experience_verdict: str = "0–2 Years (Fresher / Entry-Level)"
     is_fresh: bool = True            # within 48h limit
     alternate_links: List[str] = Field(default_factory=list)
 

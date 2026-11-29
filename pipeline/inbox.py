@@ -1,3 +1,4 @@
+import concurrent.futures
 import logging
 from typing import List, Dict, Any
 from models.job import JobPost, CollectorHealth
@@ -120,65 +121,99 @@ class UnifiedInboxManager:
         if pruned_resumes > 0:
             logger.info(f"Auto-cleaned {pruned_resumes} resumes older than 2 days.")
 
-        # 1. Harvest across all query plans from all active layers
-        for (kw, loc) in query_plans:
-            logger.info(f"Scanning target: keywords={kw}, locations={loc}")
+        # 1. Harvest across all layers IN PARALLEL
+        # Self-managed collectors (Layers 1, 2, 3, 7) already execute their full pan-India sweeps in one pass.
+        # Non-self-managed collectors (Layers 4, 5, 6) run once per query plan.
+        def _run_collector(col, kw, loc):
+            try:
+                return col.collect(keywords=kw, locations=loc)
+            except Exception as exc:
+                logger.error(f"Collector {col.name} encountered an unhandled error: {exc}")
+                return []
+
+        # Pre-warm jobspy on main thread to avoid multi-thread import contention
+        try:
+            import jobspy  # noqa: F401
+        except Exception:
+            pass
+
+        default_kw, default_loc = query_plans[0]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(self.collectors) + 2) as pool:
+            futures = []
             for collector in self.collectors:
-                try:
-                    posts = collector.collect(keywords=kw, locations=loc)
-                    raw_inbox.extend(posts)
-                except Exception as e:
-                    logger.error(f"Collector {collector.name} encountered an unhandled error: {e}")
+                if getattr(collector, "self_managed_sweep", False):
+                    futures.append(pool.submit(_run_collector, collector, default_kw, default_loc))
+                else:
+                    for kw, loc in query_plans:
+                        futures.append(pool.submit(_run_collector, collector, kw, loc))
+
+            for fut in concurrent.futures.as_completed(futures):
+                raw_inbox.extend(fut.result())
 
         for collector in self.collectors:
             health_reports.append(collector.check_health())
 
         total_harvested = len(raw_inbox)
-        logger.info(f"Total raw postings harvested across all queries: {total_harvested}")
+        logger.info(f"Total raw postings harvested across all layers: {total_harvested}")
 
-        # 2. Deduplicate: remove duplicates across sources & select authoritative best link
-        unique_jobs = self.deduplicator.deduplicate_batch(raw_inbox)
+        # 2. Deduplicate: remove stale jobs & duplicates across sources & select authoritative best link
+        unique_jobs = self.deduplicator.deduplicate_batch(raw_inbox, max_age_hours=settings.max_job_age_hours)
         new_jobs_count = len(unique_jobs)
         logger.info(f"Unique unnotified postings after 4-gate deduplication: {new_jobs_count}")
 
-        # 3. Pipeline: Scam check -> Scoring -> Intelligence -> Tracker -> PDF -> Digest
-        enriched_qualified: List[dict] = []
+        # 3. Pipeline: Scam check -> Scoring -> Parallel Link Validation -> Intelligence -> Tracker -> PDF
+        scored_candidates: List[JobPost] = []
         for job in unique_jobs:
-            # Scam check
             self.scam_detector.evaluate(job)
             if job.scam_score >= 0.8:
                 logger.warning(f"Skipping scam job: {job.title} at {job.company} ({job.scam_reasons})")
                 continue
-
-            # Candidate match scoring (>= 60%)
             score = self.scorer.score_job(job)
             if score >= settings.min_match_score:
-                # Working Link Validation
-                if not LinkValidator.is_link_alive(job.apply_url):
-                    logger.warning(f"Skipping job with dead or expired link: {job.title} at {job.company}")
-                    continue
+                scored_candidates.append(job)
 
-                # Intelligence & Salary enrichment
-                intel = CompanyIntelligence.enrich_job(job)
+        # Sort highest match first before validation & delivery
+        scored_candidates.sort(key=lambda j: j.match_score, reverse=True)
 
-                # Cold Pitch Generator (LinkedIn DM & Email)
-                pitch = ColdPitchGenerator.generate_pitch(job)
+        # Parallel working-link validation
+        alive_map: Dict[str, bool] = {}
+        if scored_candidates:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+                url_futs = {pool.submit(LinkValidator.is_link_alive, j.apply_url): j.apply_url for j in scored_candidates}
+                for fut in concurrent.futures.as_completed(url_futs):
+                    u = url_futs[fut]
+                    try:
+                        alive_map[u] = fut.result()
+                    except Exception:
+                        alive_map[u] = True
 
-                # Generate tailored PDF resume
-                pdf_path = self.pdf_builder.generate_pdf(job)
+        enriched_qualified: List[dict] = []
+        for job in scored_candidates:
+            if not alive_map.get(job.apply_url, True):
+                logger.warning(f"Skipping job with dead or expired link: {job.title} at {job.company}")
+                continue
 
-                # Record in live Application Funnel Tracker (CSV + SQLite)
-                self.tracker.log_application(job, intel['salary'], pitch['linkedin_search_url'])
+            # Intelligence & Salary enrichment
+            intel = CompanyIntelligence.enrich_job(job)
 
-                # Mark as notified in persistent DB
-                self.deduplicator.mark_notified(job)
+            # Cold Pitch Generator (LinkedIn DM & Email)
+            pitch = ColdPitchGenerator.generate_pitch(job)
 
-                enriched_qualified.append({
-                    "job": job,
-                    "intel": intel,
-                    "pitch": pitch,
-                    "pdf_path": pdf_path
-                })
+            # Generate tailored PDF resume
+            pdf_path = self.pdf_builder.generate_pdf(job)
+
+            # Record in live Application Funnel Tracker (CSV + SQLite)
+            self.tracker.log_application(job, intel['salary'], pitch['linkedin_search_url'])
+
+            # Mark as notified in persistent DB
+            self.deduplicator.mark_notified(job)
+
+            enriched_qualified.append({
+                "job": job,
+                "intel": intel,
+                "pitch": pitch,
+                "pdf_path": pdf_path
+            })
 
         # 4. Dispatch ALL matching jobs in ONE unified rich digest message
         if enriched_qualified:

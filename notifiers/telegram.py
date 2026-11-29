@@ -2,7 +2,7 @@ import os
 import html
 import httpx
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Optional
 from models.job import JobPost, CollectorHealth
 
@@ -68,12 +68,13 @@ class TelegramNotifier:
         if not enriched_jobs:
             return True
 
-        now_str = datetime.now().strftime("%d %b %Y • %I:%M %p")
+        ist = timezone(timedelta(hours=5, minutes=30))
+        now_str = datetime.now(ist).strftime("%d %b %Y • %I:%M %p IST")
         header = (
-            f"🚀 <b>AWS & DEVOPS RADAR — NEW OPENINGS</b>\n"
+            f"🚀 <b>AWS & DEVOPS RADAR — {len(enriched_jobs)} NEW OPENING{'S' if len(enriched_jobs) != 1 else ''}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"👤 <b>Candidate:</b> Charugundla Paavansai\n"
-            f"⏱ <b>Filter:</b> Last 24 Hours • Score: 60%+\n"
+            f"⏱ <b>Filter:</b> Last 48h • Strictly 0–2 Yrs • Score 60%+\n"
             f"📅 <b>Scanned:</b> {now_str}\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
         )
@@ -89,17 +90,21 @@ class TelegramNotifier:
             safe_company = html.escape(job.company)
             safe_location = html.escape(job.location)
             safe_dm = html.escape(pitch['linkedin_dm'])
+            safe_verdict = html.escape(getattr(job, "experience_verdict", "0–2 Years (Fresher / Entry-Level)"))
+            skills_list = getattr(job, "matched_skills", []) or []
+            skills_line = f"🛠 <b>Matched Stack:</b> {', '.join(html.escape(s) for s in skills_list)}\n" if skills_list else ""
 
             card = (
                 f"📌 <b>{idx}. {safe_title}</b>\n"
                 f"<blockquote>"
                 f"🏢 <b>{safe_company}</b>  •  ⭐ <b>{intel['rating']}</b> ({intel['tier']})\n"
                 f"📍 <b>{safe_location}</b>  •  💰 <b>{intel['salary']}</b>\n"
-                f"🎓 <b>Experience:</b> 0–2 Years (Fresher / Junior Role)\n"
+                f"🎓 <b>Experience:</b> {safe_verdict}\n"
+                f"{skills_line}"
                 f"🎯 <b>Match Score: {job.match_score:.0f}%</b>  •  📡 <i>{source_badge}</i>"
                 f"</blockquote>\n\n"
-                f"🔗 <b><a href='{job.apply_url}'>APPLY DIRECTLY (Official Board) ↗</a></b>\n"
-                f"👔 <b><a href='{pitch['linkedin_search_url']}'>FIND HIRING MANAGERS ON LINKEDIN ↗</a></b>\n\n"
+                f"🔗 <b><a href='{html.escape(job.apply_url)}'>APPLY DIRECTLY (Official Board) ↗</a></b>\n"
+                f"👔 <b><a href='{html.escape(pitch['linkedin_search_url'])}'>FIND HIRING MANAGERS ON LINKEDIN ↗</a></b>\n\n"
                 f"💬 <b>1-Tap Cold Outreach Pitch (Tap below to copy):</b>\n"
                 f"<code>{safe_dm}</code>\n\n"
                 f"──────────────────────────\n"

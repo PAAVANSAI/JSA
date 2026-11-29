@@ -8,9 +8,10 @@ class BaseCollector(abc.ABC):
     Abstract interface for every job source collector plugin across Layers 1 to 6.
     Ensures modularity: add or disable any collector without altering the pipeline.
     """
-    def __init__(self, name: str, layer: int):
+    def __init__(self, name: str, layer: int, self_managed_sweep: bool = False):
         self.name = name
         self.layer = layer
+        self.self_managed_sweep = self_managed_sweep
         self.health = CollectorHealth(source_name=name, layer=layer)
 
     @abc.abstractmethod

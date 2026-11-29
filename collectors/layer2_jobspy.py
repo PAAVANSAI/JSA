@@ -1,120 +1,131 @@
+import concurrent.futures
 import logging
-import re
+import time
 from datetime import datetime, timezone
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple
+
+from dateutil import parser as dt_parser
+
 from collectors.base import BaseCollector
 from models.job import JobPost
 
 logger = logging.getLogger("JSA.Layer2")
 
-# ---------------------------------------------------------------------------
-# SEARCH TARGETS: 12 precise entry-level query variants across all 3 cities
-# ---------------------------------------------------------------------------
-SWEEP_QUERIES = [
-    # Core AWS + DevOps entry-level
-    ("AWS DevOps Engineer fresher",          ["Hyderabad", "Bengaluru", "Remote"]),
-    ("AWS Cloud Engineer entry level",        ["Hyderabad", "Bengaluru"]),
-    ("Junior AWS DevOps",                     ["Hyderabad", "Bengaluru", "India"]),
-    ("AWS Fresher",                           ["Hyderabad", "Bengaluru", "India"]),
-    # Tooling-based
-    ("Terraform Jenkins Docker AWS fresher",  ["Hyderabad", "Bengaluru"]),
-    ("Kubernetes AWS DevOps entry level",     ["Hyderabad", "Bengaluru"]),
-    # Cloud support / infra
-    ("Cloud Support Engineer AWS",            ["Hyderabad", "Bengaluru", "Remote"]),
-    ("DevOps trainee fresher India",          ["Hyderabad", "Bengaluru"]),
-    ("AWS SRE fresher",                       ["Hyderabad", "Bengaluru", "India"]),
-    # Naukri/India specific phrasing
-    ("AWS DevOps 0 to 2 years",              ["Hyderabad", "Bengaluru", "India"]),
-    ("Cloud Engineer fresher Hyderabad",      ["Hyderabad"]),
-    ("Linux AWS fresher trainee",             ["Hyderabad", "Bengaluru", "India"]),
+# High-signal pan-India + hub queries covering all target AWS/DevOps/Cloud/SRE/Linux tracks
+SWEEP_PLANS: List[Tuple[str, str]] = [
+    ("AWS DevOps Engineer fresher",         "India"),
+    ("AWS Cloud Support Engineer",          "India"),
+    ("Junior AWS DevOps",                   "India"),
+    ("Site Reliability Engineer AWS",       "India"),
+    ("Linux Administrator AWS",             "India"),
+    ("Platform Infrastructure Engineer AWS","India"),
+    ("AWS Fresher Trainee",                 "Hyderabad"),
+    ("AWS DevOps",                          "Bengaluru"),
+    ("AWS Cloud Engineer",                  "Remote"),
 ]
 
-# Sites to scrape per query  (google removed – too generic, adds noise)
-ALL_SITES = ["indeed", "linkedin", "glassdoor", "naukri"]
+DEFAULT_SITES = ["indeed", "linkedin", "glassdoor", "naukri"]
 
 
 class JobSpyCollector(BaseCollector):
     """
-    Layer 2: Aggressive multi-portal scraping via python-jobspy.
-    Runs 12 targeted entry-level query variants across LinkedIn, Indeed, Glassdoor & Naukri.
-    Deduplication happens downstream; here we maximise raw coverage.
+    Layer 2: Concurrent Multi-Portal Scraper via python-jobspy.
+    Covers LinkedIn, Indeed, Glassdoor & Naukri across 9 pan-India / Remote queries.
+    Self-managed sweep: runs once per pipeline cycle with one worker per portal
+    so rate-limits remain isolated and runtime stays ~45–75 seconds.
     """
 
     def __init__(self, sites: Optional[List[str]] = None, enable_naukri: bool = True):
-        super().__init__(name="JobSpy (Portals)", layer=2)
-        # Always include naukri on GitHub Actions (Indian IP via ubuntu-latest)
-        self.sites = sites or ALL_SITES
+        super().__init__(name="JobSpy (LinkedIn/Indeed/Naukri/Glassdoor)", layer=2, self_managed_sweep=True)
+        chosen = list(sites or DEFAULT_SITES)
+        if enable_naukri and "naukri" not in chosen:
+            chosen.append("naukri")
+        # Drop google if configured since LinkedIn/Indeed/Naukri/Glassdoor are higher signal
+        self.sites = [s for s in chosen if s != "google"]
 
-    # ------------------------------------------------------------------
-    def _scrape_one(self, site: str, query: str, location: str,
-                    results_wanted: int = 40) -> List[JobPost]:
-        """Scrape a single (site, query, location) combo. Returns raw JobPost list."""
-        from jobspy import scrape_jobs  # lazy import so ImportError is handled upstream
+    @staticmethod
+    def _parse_posted_date(val: Any) -> Optional[datetime]:
+        if val is None or str(val).lower() in ("nan", "nat", "none", ""):
+            return None
+        try:
+            dt = dt_parser.parse(str(val))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt
+        except Exception:
+            return None
+
+    def _scrape_site(self, site: str, limit_per_query: int = 20) -> Tuple[List[JobPost], List[str]]:
+        from jobspy import scrape_jobs
         posts: List[JobPost] = []
-        try:
-            df = scrape_jobs(
-                site_name=[site],
-                search_term=query,
-                location=location,
-                results_wanted=results_wanted,
-                hours_old=48,           # 48 h window → catches overnight postings
-                country_indeed="India",
-                linkedin_fetch_description=True,   # pull full JD from LinkedIn
-                verbose=0,
-            )
-            if df is None or df.empty:
-                return posts
+        errors: List[str] = []
 
-            for _, row in df.iterrows():
-                url = str(row.get("job_url", "") or row.get("job_url_direct", ""))
-                if not url.startswith("http"):
-                    continue
-                raw: Dict[str, Any] = row.to_dict() if hasattr(row, "to_dict") else {}
-                posts.append(JobPost(
-                    title=str(row.get("title", "Untitled")),
-                    company=str(row.get("company", "Unknown")),
-                    location=str(row.get("location", location)),
-                    apply_url=url,
-                    source_layer=2,
-                    source_name=f"JobSpy: {site.capitalize()}",
-                    description=str(row.get("description", "")),
-                    raw_data=raw,
-                ))
-        except Exception as exc:
-            logger.warning(f"[Layer2] {site} / '{query}' / '{location}': {exc}")
-        return posts
+        for query, location in SWEEP_PLANS:
+            try:
+                logger.info(f"[Layer2:{site}] '{query}' in '{location}'")
+                df = scrape_jobs(
+                    site_name=[site],
+                    search_term=query,
+                    location=location,
+                    results_wanted=limit_per_query,
+                    hours_old=48,
+                    country_indeed="India",
+                    linkedin_fetch_description=(site == "linkedin"),
+                    verbose=0,
+                )
+                if df is not None and not df.empty:
+                    for _, row in df.iterrows():
+                        url = str(row.get("job_url", "") or row.get("job_url_direct", ""))
+                        if not url.startswith("http"):
+                            continue
+                        raw: Dict[str, Any] = row.to_dict() if hasattr(row, "to_dict") else {}
+                        exp_lvl = str(raw.get("job_level", "") or raw.get("experience_range", "") or "")
+                        posts.append(JobPost(
+                            title=str(row.get("title", "Untitled")),
+                            company=str(row.get("company", "Unknown")),
+                            location=str(row.get("location", location)),
+                            apply_url=url,
+                            source_layer=2,
+                            source_name=f"JobSpy: {site.capitalize()}",
+                            description=str(row.get("description", "") or ""),
+                            posted_date=self._parse_posted_date(row.get("date_posted")),
+                            experience_level=exp_lvl,
+                            raw_data=raw,
+                        ))
+                time.sleep(0.5)
+            except Exception as exc:
+                msg = f"{site}/{query}: {exc}"
+                logger.debug(f"[Layer2] {msg}")
+                errors.append(msg)
 
-    # ------------------------------------------------------------------
-    def collect(self, keywords: List[str], locations: List[str],
-                limit: int = 40) -> List[JobPost]:
-        """
-        Called by the inbox for every sweep query.
-        We IGNORE the caller's keywords/locations and instead run ALL 12 sweep
-        variants so every portal call with the full set of targeted phrases.
-        (Results are deduplicated downstream by fingerprint.)
-        """
+        return posts, errors
+
+    def collect(self, keywords: List[str], locations: List[str], limit: int = 20) -> List[JobPost]:
         try:
-            import jobspy  # noqa – just check the library is available
-        except ImportError:
-            msg = "python-jobspy is not installed. Run: pip install python-jobspy"
+            from jobspy import scrape_jobs  # noqa: F401
+        except ImportError as exc:
+            msg = f"python-jobspy import failed: {exc}"
             logger.error(msg)
             self.record_run(found=0, new=0, error=msg)
             return []
 
         all_posts: List[JobPost] = []
-        portal_errors: List[str] = []
+        all_errors: List[str] = []
 
-        for query, locs in SWEEP_QUERIES:
-            for loc in locs:
-                for site in self.sites:
-                    logger.info(f"[Layer2] {site} | '{query}' | '{loc}'")
-                    batch = self._scrape_one(site, query, loc, results_wanted=limit)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(self.sites))) as pool:
+            futs = {pool.submit(self._scrape_site, site, limit): site for site in self.sites}
+            for fut in concurrent.futures.as_completed(futs):
+                try:
+                    batch, errs = fut.result()
                     all_posts.extend(batch)
+                    all_errors.extend(errs)
+                except Exception as exc:
+                    all_errors.append(str(exc))
 
         self.record_run(
             found=len(all_posts),
             new=len(all_posts),
-            error="; ".join(portal_errors) if portal_errors else None,
+            error="; ".join(all_errors[:3]) if all_errors and not all_posts else None,
         )
-        logger.info(f"[Layer2] Total raw collected: {len(all_posts)}")
+        logger.info(f"[Layer2] Parallel sweep across {self.sites} -> {len(all_posts)} raw jobs")
         return all_posts
