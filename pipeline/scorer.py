@@ -21,25 +21,31 @@ class MatchScorer:
         # Seniority levels (STRICT ZERO TOLERANCE)
         r"\bsenior\b", r"\bsr\b", r"\bsr\.\b", r"\blead\b", r"\bprincipal\b",
         r"\barchitect\b", r"\bstaff\b", r"\bmanager\b", r"\bdirector\b", r"\bvp\b",
-        r"\btech lead\b", r"\bteam lead\b", r"\bhead of\b",
-        r"\bii\b", r"\biii\b", r"\biv\b", r"\bv\b",  # Levels II, III, IV
-        r"\b2\b", r"\b3\b", r"\b4\b",               # Levels 2, 3, 4 (e.g., DevOps Engineer 2)
+        r"\btech lead\b", r"\bteam lead\b", r"\bhead of\b", r"\bhead,\b",
+        r"\bii\b", r"\biii\b", r"\biv\b",            # Levels II, III, IV
+        r"\b[2-9]\b",                                 # Levels 2–9 (e.g., DevOps Engineer 2)
         r"\bl[2-9]\b", r"\bl-[2-9]\b",              # L2, L3, L4, L-3 (Level 2/3 Engineer)
         r"\blevel\s*[2-9]\b", r"\blevel\s*(ii|iii|iv|v)\b",
-        r"\bspecialist\b", r"\bspclst\b",           # Specialist roles (e.g., Spclst Infrastructure)
+        r"\bspecialist\b", r"\bspclst\b",           # Specialist roles
         r"\bconsultant\b",                          # Consultant roles
         r"\badvisor\b",                             # Advisory roles
         r"\bexpert\b",                              # Subject Matter Experts
-        
+        r"\bsme\b",                                 # SME = Subject Matter Expert
+        r"\bprofessional\b",                        # Often implies experienced
+        r"\bsupervisor\b", r"\bcoordinator\b",
         # Non-AWS Clouds
         r"\bazure\b", r"\bgcp\b", r"\bgoogle cloud\b",
-        
         # Unrelated domains
-        r"\bmachine learning\b", r"\bml engineer\b", r"\bprompt engineer\b", r"\bai engineer\b", r"\bdata platform\b",
-        r"\bfrontend\b", r"\breact\b", r"\bangular\b", r"\bvue\b", r"\bflutter\b",
-        r"\bios\b", r"\bandroid\b", r"\bqa manual\b", r"\bsales\b", r"\bmarketing\b",
+        r"\bmachine learning\b", r"\bml\b", r"\bprompt engineer\b", r"\bai engineer\b",
+        r"\bdata (platform|scientist|analyst|engineer)\b",
+        r"\bfrontend\b", r"\bback.?end\b", r"\bfull.?stack\b",
+        r"\breact\b", r"\bangular\b", r"\bvue\b", r"\bflutter\b",
+        r"\bios\b", r"\bandroid\b", r"\bqa\b", r"\btesting\b", r"\bquality assurance\b",
+        r"\bsales\b", r"\bmarketing\b", r"\bfinance\b",
         r"\baccountant\b", r"\bhr\b", r"\brecruiter\b", r"\bgraphic\b", r"\bui/ux\b",
-        r"\bproduct manager\b", r"\bscrum master\b"
+        r"\bproduct manager\b", r"\bscrum master\b", r"\bagile coach\b",
+        r"\btrainer\b",                             # Training roles ≠ DevOps job
+        r"\bteacher\b", r"\bfaculty\b", r"\bprofessor\b",
     ]
 
     # Reject if JD describes a senior or leadership responsibility
@@ -48,14 +54,16 @@ class MatchScorer:
         r"(?:lead|manage|head|guide)\s+(?:the|our)\s+(?:team|devops|cloud|infrastructure|engineers)",
         r"\b(?:senior|sr|lead|principal)\s+(?:devops|cloud|infrastructure|systems|aws)\s+engineer\b",
         r"\b(?:senior|lead)\s+architect\b",
-        r"\barchitecting\s+and\s+designing\s+large\s*scale\b"
+        r"\barchitecting\s+and\s+designing\s+large\s*scale\b",
+        r"\bmanage\s+a\s+team\b", r"\bpeople\s+management\b",
     ]
 
     # Positive fresher / junior keywords
     FRESHER_EXP_PATTERNS = [
-        r"\b(0-1|0-2|1-2|0-3|0\s*to\s*1|0\s*to\s*2|1\s*to\s*2|0\s*to\s*3)\s*(years|yrs|year|yr|yoe)\b",
-        r"\b(fresher|freshers|entry level|entry-level|trainee|intern|internship|graduate|junior|jr\.|associate)\b",
-        r"\b(recent graduate|college graduate|campus hire|no prior experience|batch 2024|batch 2025|2024 batch|2025 batch)\b"
+        r"\b(0[-–]1|0[-–]2|1[-–]2|0[-–]3|0\s*to\s*[123]|1\s*to\s*2)\s*(years|yrs|year|yr|yoe)\b",
+        r"\b(fresher|freshers|entry[\s-]level|trainee|intern|internship|graduate|junior|jr\.|associate)\b",
+        r"\b(recent graduate|college graduate|campus hire|campus recruit|no prior experience|batch 202[345])\b",
+        r"\b(0 experience|no experience required|will train|on the job training)\b",
     ]
 
     def __init__(self, profile_path: str = "config/master_profile.json"):

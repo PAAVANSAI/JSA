@@ -9,6 +9,7 @@ from collectors.layer3_india_portals import IndiaTopPortalsCollector
 from collectors.layer4_google_jobs import GoogleJobsCollector
 from collectors.layer5_web_search import WebSearchAICollector
 from collectors.layer6_alerts import CommunityAlertsCollector
+from collectors.layer7_linkedin_posts import LinkedInHiringPostsCollector
 
 from pipeline.deduplicator import Deduplicator
 from pipeline.scam_detector import ScamDetector
@@ -78,6 +79,9 @@ class UnifiedInboxManager:
         # Layer 6: Alerts
         self.collectors.append(CommunityAlertsCollector())
 
+        # Layer 7: LinkedIn Hiring Posts (last 60 min #hiring posts)
+        self.collectors.append(LinkedInHiringPostsCollector())
+
     def run_cycle(self, keywords: List[str] = None, locations: List[str] = None) -> Dict[str, Any]:
         keywords = keywords or ["AWS", "DevOps"]
         locations = locations or ["Hyderabad", "Bengaluru", "Remote"]
@@ -86,16 +90,23 @@ class UnifiedInboxManager:
     def run_sweep(self) -> Dict[str, Any]:
         """
         Comprehensive multi-query sweep targeting all relevant AWS & DevOps entry-level roles.
-        Harvests across 5 target query variants, aggregates unique jobs, and dispatches a single digest.
+        Layer 2 (JobSpyCollector) now handles its own 12-query internal sweep, so we pass
+        only a single trigger call. Other layers (L1 career pages, L3 portals, L7 posts) are
+        called with the full set of query variants.
         """
+        # These variants drive L1 (career pages) and L3/L7 filtering.
+        # Layer2 ignores these and runs its own SWEEP_QUERIES internally.
         sweeps = [
-            (["AWS", "DevOps"], ["Hyderabad", "Bengaluru", "Remote"]),
-            (["AWS", "Fresher"], ["Hyderabad", "Bengaluru", "India"]),
-            (["Junior", "AWS", "DevOps"], ["Hyderabad", "Bengaluru", "India"]),
-            (["AWS", "Cloud", "Support"], ["Hyderabad", "Bengaluru", "Remote"]),
-            (["AWS", "Docker", "Jenkins"], ["Hyderabad", "Bengaluru", "India"]),
+            (["AWS", "DevOps"],             ["Hyderabad", "Bengaluru", "Remote"]),
+            (["AWS", "Fresher"],             ["Hyderabad", "Bengaluru", "India"]),
+            (["Junior", "AWS", "DevOps"],    ["Hyderabad", "Bengaluru", "India"]),
+            (["AWS", "Cloud", "Support"],    ["Hyderabad", "Bengaluru", "Remote"]),
+            (["AWS", "Docker", "Jenkins"],   ["Hyderabad", "Bengaluru", "India"]),
+            (["AWS", "Terraform", "Linux"],  ["Hyderabad", "Bengaluru"]),
+            (["Cloud", "DevOps", "trainee"], ["Hyderabad", "Bengaluru", "India"]),
+            (["AWS", "SRE", "fresher"],      ["Hyderabad", "Bengaluru", "India"]),
         ]
-        logger.info(f"Initiating comprehensive 5-query sweep across India tech hubs...")
+        logger.info("Initiating comprehensive 8-query sweep across India tech hubs...")
         return self._execute_harvest_pipeline(sweeps)
 
     def _execute_harvest_pipeline(self, query_plans: List[tuple]) -> Dict[str, Any]:

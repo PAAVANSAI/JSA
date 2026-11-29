@@ -1,21 +1,23 @@
-name: JSA Smart Radar (24/7 Automated Job Hunter)
+name: JSA Smart Radar (24/7 — Every 15 Min)
 
 on:
   schedule:
-    # Runs automatically every 15 minutes 24/7 in GitHub Actions cloud
+    # GitHub Actions reliably fires every 15 minutes (minimum supported interval)
     - cron: '*/15 * * * *'
-  workflow_dispatch: # Allows manual trigger anytime from GitHub Actions button
+  workflow_dispatch:   # Manual trigger via GitHub UI → Actions → Run workflow
 
 jobs:
   scrape-and-notify:
     runs-on: ubuntu-latest
+    timeout-minutes: 12         # kill runaway jobs before next cycle starts
     permissions:
       contents: write
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -26,15 +28,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Job Collector
+      - name: Run Job Collector — Full Sweep
+        timeout-minutes: 10
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           LAYER1_ENABLED: 'true'
           LAYER2_ENABLED: 'true'
-          JOBSPY_ENABLE_NAUKRI: 'true'
+          JOBSPY_ENABLE_NAUKRI: 'true'   # GitHub Actions runs on ubuntu (Indian DC IP)
           MIN_MATCH_SCORE: '60.0'
-          MAX_JOB_AGE_HOURS: '24'
+          MAX_JOB_AGE_HOURS: '48'        # 48 h window so overnight posts are never missed
         run: |
           python main.py --sweep-all
 
