@@ -50,13 +50,15 @@ class MatchScorer:
         r"\btrainer\b", r"\bteacher\b", r"\bfaculty\b", r"\bprofessor\b",
     ]
 
-    # Reject if JD explicitly frames the candidate as a Senior / Lead / Manager
+    # Reject if JD explicitly frames the candidate as a Senior / Lead / Manager / Experienced hire
     DESC_SENIOR_PATTERNS = [
-        r"(?:seeking|looking for|hiring|role\s*:?|as a|position\s*:?)\s*(?:a|an)?\s*(?:senior|sr\.?|lead|principal|architect|staff|specialist|advisor|consultant)",
+        r"(?:seeking|looking for|hiring|role\s*:?|as a|position\s*:?)\s*(?:a|an)?\s*(?:senior|sr\.?|lead|principal|architect|staff|specialist|advisor|consultant|experienced|seasoned)",
+        r"\bexperienced\s+(?:aws|devops|cloud|sre|platform|infrastructure|linux|systems)\s+(?:engineer|developer|admin|administrator)\b",
         r"(?:lead|manage|head|mentor)\s+(?:the|our|a)\s+(?:team|devops|cloud|infrastructure|engineers)",
         r"\b(?:senior|sr\.?|lead|principal)\s+(?:devops|cloud|infrastructure|systems|aws|sre|platform)\s+engineer\b",
         r"\b(?:senior|lead)\s+architect\b",
         r"\bpeople\s+management\b",
+        r"\bmandatory\s*(?::|-)?\s*[3-9]\+?\s*(?:years?|yrs?)\b",
     ]
 
     # Positive fresher / junior / entry-level signals
@@ -217,14 +219,15 @@ class MatchScorer:
             except ValueError:
                 continue
 
-        # 7. Positive Entry / Fresher Signal
+        # 7. Strict Missing-JD Gate + Positive Entry / Fresher Signal
+        # NEVER pass an unread/empty portal description unless title explicitly proves fresher/intern/0-2 yr status!
         if any(re.search(pat, full_text) for pat in self.FRESHER_EXP_PATTERNS) or "entry level" in exp_meta or "internship" in exp_meta:
             return True, "Confirmed Fresher / 0–2 Yrs", 15.0, "Confirmed Fresher / 0–2 Yrs"
 
-        if len(clean_desc.strip()) < 30:
-            return True, "Unverified JD (Verify Experience on Board)", 6.0, "⚠️ Unverified JD (Verify Yrs on Link)"
+        if len(clean_desc.strip()) < 60:
+            return False, "Empty/unread About section without explicit fresher title — blocked to prevent 5+ yr leak", 0.0, ""
 
-        return True, "Entry / Unspecified Experience (Passed Strict Filter)", 8.0, "0–2 Yrs Eligible (No 3+ yr gate)"
+        return True, "0–2 Yrs Eligible (JD Read & Verified)", 8.0, "0–2 Yrs Eligible (About Verified)"
 
     def score_job(self, job: JobPost) -> float:
         title_lower = job.title.lower()

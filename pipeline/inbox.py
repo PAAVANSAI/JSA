@@ -193,33 +193,41 @@ class UnifiedInboxManager:
                     linkedin_enrich_targets.append(job)
 
         if linkedin_enrich_targets:
-            logger.info(f"Enriching full JD & Seniority Level for {min(len(linkedin_enrich_targets), 12)} matching LinkedIn candidates...")
-            li_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0"}
-            with httpx.Client(timeout=8.0, headers=li_headers, follow_redirects=True) as client:
-                for job in linkedin_enrich_targets[:12]:
+            logger.info(f"Enriching full About JD & Seniority Level for {min(len(linkedin_enrich_targets), 15)} matching LinkedIn candidates...")
+            li_headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9",
+            }
+            with httpx.Client(timeout=10.0, headers=li_headers, follow_redirects=True) as client:
+                for job in linkedin_enrich_targets[:15]:
                     m = re.search(r"(?:-|/)(\d{7,})(?:/)?(?:\?|$)", job.apply_url)
                     if not m:
                         continue
-                    url = f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{m.group(1)}"
-                    try:
-                        res = client.get(url)
-                        if res.status_code == 429:
-                            time.sleep(2.5)
-                            res = client.get(url)
-                        if res.status_code == 200:
-                            soup = BeautifulSoup(res.text, "html.parser")
-                            desc_el = soup.select_one(".show-more-less-html__markup")
-                            if desc_el:
-                                job.description = desc_el.get_text(" ", strip=True)
-                            for item in soup.select(".description__job-criteria-item"):
-                                txt = item.get_text(" ", strip=True)
-                                if "seniority level" in txt.lower():
-                                    lvl = txt.replace("Seniority level", "").strip()
-                                    job.experience_level = lvl
-                                    job.raw_data["job_level"] = lvl
-                        time.sleep(0.9)
-                    except Exception:
-                        pass
+                    jid = m.group(1)
+                    for target_url in (
+                        f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{jid}",
+                        f"https://www.linkedin.com/jobs/view/{jid}",
+                    ):
+                        try:
+                            res = client.get(target_url)
+                            if res.status_code == 200:
+                                soup = BeautifulSoup(res.text, "html.parser")
+                                desc_el = soup.select_one(".show-more-less-html__markup") or soup.select_one(".description__text")
+                                if desc_el and len(desc_el.get_text(" ", strip=True)) >= 60:
+                                    job.description = desc_el.get_text(" ", strip=True)
+                                for item in soup.select(".description__job-criteria-item"):
+                                    txt = item.get_text(" ", strip=True)
+                                    if "seniority level" in txt.lower():
+                                        lvl = txt.replace("Seniority level", "").strip()
+                                        job.experience_level = lvl
+                                        job.raw_data["job_level"] = lvl
+                                if len((job.description or "").strip()) >= 60:
+                                    break
+                            time.sleep(0.9)
+                        except Exception:
+                            pass
+                    time.sleep(0.6)
 
         scored_candidates: List[JobPost] = []
         for job in unique_jobs:
