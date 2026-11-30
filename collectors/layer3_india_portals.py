@@ -1,5 +1,6 @@
 import concurrent.futures
 import logging
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
@@ -32,7 +33,7 @@ class IndiaTopPortalsCollector(BaseCollector):
     ]
 
     def __init__(self):
-        super().__init__(name="Internshala + Unstop + Remote Portals", layer=3, self_managed_sweep=True)
+        super().__init__(name="Internshala + Unstop + Remote Feeds (WWR/Himalayas/Jobicy/Remotive)", layer=3, self_managed_sweep=True)
 
     # ------------------------------------------------------------------
     def _fetch_internshala_detail(self, stub: Dict[str, str]) -> JobPost:
@@ -232,19 +233,134 @@ class IndiaTopPortalsCollector(BaseCollector):
         return posts
 
     # ------------------------------------------------------------------
+    def _collect_wwr(self) -> List[JobPost]:
+        posts: List[JobPost] = []
+        try:
+            with httpx.Client(timeout=12.0, headers=self.HEADERS, follow_redirects=True) as client:
+                res = client.get("https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss")
+                if res.status_code != 200:
+                    return posts
+                root = ET.fromstring(res.text)
+                for item in root.findall(".//item")[:30]:
+                    raw_title = (item.findtext("title") or "").strip()
+                    link = (item.findtext("link") or "").strip()
+                    region = (item.findtext("region") or "").strip() or "Anywhere"
+                    if not link.startswith("http"):
+                        continue
+                    if not any(w in region.lower() for w in ["anywhere", "worldwide", "india", "global", "apac", "remote"]):
+                        continue
+                    company, title = ("WWR Remote Employer", raw_title)
+                    if ":" in raw_title:
+                        parts = raw_title.split(":", 1)
+                        company, title = parts[0].strip(), parts[1].strip()
+                    pub = item.findtext("pubDate")
+                    posted_dt = dt_parser.parse(pub) if pub else None
+                    if posted_dt and posted_dt.tzinfo is None:
+                        posted_dt = posted_dt.replace(tzinfo=timezone.utc)
+                    posts.append(JobPost(
+                        title=title,
+                        company=company,
+                        location=f"Remote ({region})",
+                        apply_url=link,
+                        source_layer=3,
+                        source_name="WeWorkRemotely (DevOps)",
+                        description=item.findtext("description") or "",
+                        posted_date=posted_dt,
+                    ))
+        except Exception as exc:
+            logger.debug(f"[Layer3:WWR] Note: {exc}")
+        return posts
+
+    # ------------------------------------------------------------------
+    def _collect_himalayas(self) -> List[JobPost]:
+        posts: List[JobPost] = []
+        try:
+            with httpx.Client(timeout=12.0, headers=self.HEADERS, follow_redirects=True) as client:
+                res = client.get("https://himalayas.app/jobs/api?limit=50")
+                if res.status_code != 200:
+                    return posts
+                for item in res.json().get("jobs", []):
+                    title = item.get("title", "")
+                    if not any(t in title.lower() for t in ["aws", "devops", "cloud", "sre", "linux", "platform", "infrastructure"]):
+                        continue
+                    locs = item.get("locationRestrictions") or []
+                    loc_str = ", ".join(str(x) for x in locs) if locs else "Worldwide"
+                    if locs and not any(w in loc_str.lower() for w in ["worldwide", "anywhere", "india", "apac", "global"]):
+                        continue
+                    link = item.get("applicationLink") or item.get("guid") or ""
+                    if not str(link).startswith("http"):
+                        continue
+                    pub_ts = item.get("pubDate")
+                    posted_dt = datetime.fromtimestamp(float(pub_ts), tz=timezone.utc) if pub_ts else None
+                    sen = ", ".join(item.get("seniority") or [])
+                    posts.append(JobPost(
+                        title=title,
+                        company=item.get("companyName", "Remote Employer"),
+                        location=f"Remote ({loc_str})",
+                        apply_url=link,
+                        source_layer=3,
+                        source_name="Himalayas (Remote)",
+                        description=f"{item.get('excerpt', '')} {item.get('description', '')}",
+                        experience_level=sen,
+                        posted_date=posted_dt,
+                        raw_data={"seniority": sen},
+                    ))
+        except Exception as exc:
+            logger.debug(f"[Layer3:Himalayas] Note: {exc}")
+        return posts
+
+    # ------------------------------------------------------------------
+    def _collect_jobicy(self) -> List[JobPost]:
+        posts: List[JobPost] = []
+        try:
+            with httpx.Client(timeout=12.0, headers=self.HEADERS, follow_redirects=True) as client:
+                res = client.get("https://jobicy.com/api/v2/remote-jobs?count=40&tag=devops")
+                if res.status_code != 200:
+                    return posts
+                for item in res.json().get("jobs", []):
+                    geo = item.get("jobGeo", "") or "Anywhere"
+                    if not any(w in geo.lower() for w in ["anywhere", "worldwide", "india", "apac", "global"]):
+                        continue
+                    pub = item.get("pubDate")
+                    posted_dt = dt_parser.parse(pub) if pub else None
+                    if posted_dt and posted_dt.tzinfo is None:
+                        posted_dt = posted_dt.replace(tzinfo=timezone.utc)
+                    posts.append(JobPost(
+                        title=item.get("jobTitle", ""),
+                        company=item.get("companyName", "Remote Employer"),
+                        location=f"Remote ({geo})",
+                        apply_url=item.get("url", ""),
+                        source_layer=3,
+                        source_name="Jobicy (Remote DevOps)",
+                        description=item.get("jobDescription", "") or item.get("jobExcerpt", ""),
+                        experience_level=item.get("jobLevel", ""),
+                        posted_date=posted_dt,
+                        raw_data={"job_level": item.get("jobLevel", "")},
+                    ))
+        except Exception as exc:
+            logger.debug(f"[Layer3:Jobicy] Note: {exc}")
+        return posts
+
+    # ------------------------------------------------------------------
     def collect(self, keywords: List[str], locations: List[str], limit: int = 50) -> List[JobPost]:
         results: List[JobPost] = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            f1 = pool.submit(self._collect_internshala)
-            f2 = pool.submit(self._collect_unstop)
-            f3 = pool.submit(self._collect_remotive)
-            f4 = pool.submit(self._collect_remoteok)
-            for fut in (f1, f2, f3, f4):
+        workers = [
+            self._collect_internshala,
+            self._collect_unstop,
+            self._collect_remotive,
+            self._collect_remoteok,
+            self._collect_wwr,
+            self._collect_himalayas,
+            self._collect_jobicy,
+        ]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(workers)) as pool:
+            futs = [pool.submit(fn) for fn in workers]
+            for fut in concurrent.futures.as_completed(futs):
                 try:
                     results.extend(fut.result())
                 except Exception as exc:
                     logger.warning(f"[Layer3] Worker error: {exc}")
 
         self.record_run(found=len(results), new=len(results), error=None)
-        logger.info(f"[Layer3] Internshala + Unstop + Remotive + RemoteOK -> {len(results)} candidate jobs")
+        logger.info(f"[Layer3] Internshala + Unstop + 5 Remote Boards -> {len(results)} candidate jobs")
         return results

@@ -35,8 +35,8 @@ class MatchScorer:
         r"\bconsultant\b", r"\badvisor\b", r"\bexpert\b", r"\bsme\b",
         r"\bprofessional\b", r"\bsupervisor\b", r"\bcoordinator\b",
 
-        # Non-AWS Primary Clouds
-        r"\bazure\b", r"\bgcp\b", r"\bgoogle cloud\b",
+        # Non-AWS Primary Clouds: keep literal check ONLY when AWS isn't mentioned in title
+        # (handled smartly in score_job so multi-cloud "AWS / Azure" roles aren't lost!)
 
         # Unrelated roles
         r"\bmachine learning\b", r"\bml engineer\b", r"\bprompt engineer\b", r"\bai engineer\b",
@@ -221,6 +221,9 @@ class MatchScorer:
         if any(re.search(pat, full_text) for pat in self.FRESHER_EXP_PATTERNS) or "entry level" in exp_meta or "internship" in exp_meta:
             return True, "Confirmed Fresher / 0–2 Yrs", 15.0, "Confirmed Fresher / 0–2 Yrs"
 
+        if len(clean_desc.strip()) < 30:
+            return True, "Unverified JD (Verify Experience on Board)", 6.0, "⚠️ Unverified JD (Verify Yrs on Link)"
+
         return True, "Entry / Unspecified Experience (Passed Strict Filter)", 8.0, "0–2 Yrs Eligible (No 3+ yr gate)"
 
     def score_job(self, job: JobPost) -> float:
@@ -237,6 +240,11 @@ class MatchScorer:
                 job.match_score = 0.0
                 return 0.0
 
+        # Conditional Azure/GCP title block: reject ONLY if title does NOT also mention AWS
+        if re.search(r"\b(azure|gcp|google cloud)\b", title_lower) and not re.search(r"\baws\b", title_lower):
+            job.match_score = 0.0
+            return 0.0
+
         # 2. Location Eligibility (Anywhere in India + India-eligible Remote)
         loc_ok, loc_points = self._is_location_eligible(loc_lower, clean_desc)
         if not loc_ok:
@@ -251,28 +259,47 @@ class MatchScorer:
             return 0.0
         job.experience_verdict = verdict
 
-        # 4. AWS Core Competency Gate
-        has_aws = bool(re.search(r"\baws\b", full_text) or "amazon web services" in full_text or "ec2" in full_text)
-        if not has_aws:
+        # 4. AWS Core Competency Gate (with smart DevOps-tooling fallback)
+        # Reject pure Azure-only or pure GCP-only JDs cleanly; allow strong AWS OR core DevOps tooling roles!
+        aws_terms = bool(
+            re.search(r"\b(aws|ec2|s3|iam|vpc|lambda|eks|ecs|cloudwatch|cloudformation|codepipeline|codedeploy)\b", full_text)
+            or "amazon web services" in full_text
+        )
+        devops_tools_hits = sum(
+            1 for t in ("docker", "jenkins", "terraform", "kubernetes", "linux", "ci/cd", "ansible", "git")
+            if re.search(r"\b" + re.escape(t) + r"\b", full_text)
+        )
+        pure_other_cloud = bool(re.search(r"\b(azure|gcp|google cloud)\b", full_text)) and not aws_terms
+        if pure_other_cloud:
+            job.match_score = 0.0
+            return 0.0
+        if not aws_terms and devops_tools_hits < 2:
             job.match_score = 0.0
             return 0.0
 
         total_score = 0.0
 
-        # 5. Core Role Relevance across ALL accepted tracks (Max 40 pts)
-        if any(r in title_lower for r in ["aws devops", "aws engineer", "aws cloud"]):
+        # 5. Core Role Relevance across ALL accepted entry-level tracks (Max 40 pts)
+        if any(r in title_lower for r in ["aws devops", "aws engineer", "aws cloud", "aws intern", "aws associate", "aws trainee"]):
             total_score += 40.0
-        elif "devops" in title_lower:
-            total_score += 36.0
+        elif "devops" in title_lower or "devsecops" in title_lower:
+            total_score += (38.0 if aws_terms else 33.0)
         elif any(r in title_lower for r in [
             "cloud support", "cloud operations", "cloud ops", "cloud engineer",
-            "cloud computing", "site reliability", "sre", "platform engineer",
-            "infrastructure engineer", "infrastructure", "linux", "sysadmin",
-            "system administrator", "systems engineer", "release engineer",
+            "cloud associate", "cloud trainee", "cloud intern", "cloud computing",
+            "site reliability", "sre", "platform engineer", "infrastructure",
+            "linux", "sysadmin", "system admin", "systems engineer",
+            "release engineer", "build engineer", "build & release", "build and release",
         ]):
-            total_score += 34.0
+            total_score += (35.0 if aws_terms else 30.0)
+        elif any(r in title_lower for r in [
+            "technical support", "application support", "production support",
+            "support engineer", "operations engineer", "automation engineer",
+            "it analyst", "graduate engineer trainee",
+        ]) and aws_terms:
+            total_score += 31.0
         elif any(t in title_lower for t in ["docker", "jenkins", "terraform", "kubernetes"]):
-            total_score += 28.0
+            total_score += 29.0
         else:
             job.match_score = 0.0
             return 0.0
@@ -281,11 +308,15 @@ class MatchScorer:
         core_skills = [
             "aws", "ec2", "s3", "iam", "vpc", "docker", "jenkins", "terraform",
             "kubernetes", "linux", "ci/cd", "cloudwatch", "lambda", "python",
-            "git", "bash", "codepipeline", "rds", "api gateway",
+            "git", "bash", "codepipeline", "rds", "api gateway", "ansible", "eks",
         ]
         matched = [s for s in core_skills if re.search(r"\b" + re.escape(s) + r"\b", full_text)]
-        job.matched_skills = [s.upper() if s in ("aws", "ec2", "s3", "iam", "vpc", "ci/cd", "rds") else s.title() for s in matched[:6]]
+        job.matched_skills = [s.upper() if s in ("aws", "ec2", "s3", "iam", "vpc", "ci/cd", "rds", "eks") else s.title() for s in matched[:6]]
         total_score += min(1.0, len(matched) / 4.0) * 35.0
+
+        # AWS priority boost (+5) vs DevOps-only tooling
+        if aws_terms:
+            total_score += 3.0
 
         # 7. Experience + Location Points
         total_score += exp_bonus

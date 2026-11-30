@@ -1,7 +1,11 @@
 import concurrent.futures
 import html
 import logging
+import re
+import time
 from typing import List, Dict, Any
+import httpx
+from bs4 import BeautifulSoup
 from models.job import JobPost, CollectorHealth
 from collectors.base import BaseCollector
 from collectors.layer1_career_pages import CareerPagesCollector
@@ -162,7 +166,61 @@ class UnifiedInboxManager:
         new_jobs_count = len(unique_jobs)
         logger.info(f"Unique unnotified postings after 4-gate deduplication: {new_jobs_count}")
 
-        # 3. Pipeline: Scam check -> Scoring -> Parallel Link Validation -> Intelligence -> Tracker -> PDF
+        # 3. Pipeline: Pre-filter Title/Loc -> Selective LinkedIn JD Enrichment -> Scam -> Score
+        # Only fetch LinkedIn full JDs for jobs whose title + location actually match Paavansai's track,
+        # cutting LinkedIn HTTP calls by ~80% to eliminate 429 rate-limits.
+        linkedin_enrich_targets: List[JobPost] = []
+        role_hint = (
+            "aws", "devops", "devsecops", "cloud", "sre", "site reliability",
+            "platform", "infrastructure", "linux", "sysadmin", "system admin",
+            "systems engineer", "release engineer", "build engineer",
+            "technical support", "application support", "production support",
+            "support engineer", "operations engineer", "automation engineer",
+            "it analyst", "graduate engineer trainee", "docker", "jenkins",
+            "terraform", "kubernetes",
+        )
+        for job in unique_jobs:
+            if "linkedin.com/jobs/view" in job.apply_url and len((job.description or "").strip()) < 60:
+                title_l = job.title.lower()
+                if any(re.search(p, title_l) for p in self.scorer.HARD_REJECT_TITLES):
+                    continue
+                if re.search(r"\b(azure|gcp|google cloud)\b", title_l) and not re.search(r"\baws\b", title_l):
+                    continue
+                if not any(h in title_l for h in role_hint):
+                    continue
+                loc_ok, _ = self.scorer._is_location_eligible(job.location.lower(), "")
+                if loc_ok:
+                    linkedin_enrich_targets.append(job)
+
+        if linkedin_enrich_targets:
+            logger.info(f"Enriching full JD & Seniority Level for {min(len(linkedin_enrich_targets), 12)} matching LinkedIn candidates...")
+            li_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0"}
+            with httpx.Client(timeout=8.0, headers=li_headers, follow_redirects=True) as client:
+                for job in linkedin_enrich_targets[:12]:
+                    m = re.search(r"(?:-|/)(\d{7,})(?:/)?(?:\?|$)", job.apply_url)
+                    if not m:
+                        continue
+                    url = f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{m.group(1)}"
+                    try:
+                        res = client.get(url)
+                        if res.status_code == 429:
+                            time.sleep(2.5)
+                            res = client.get(url)
+                        if res.status_code == 200:
+                            soup = BeautifulSoup(res.text, "html.parser")
+                            desc_el = soup.select_one(".show-more-less-html__markup")
+                            if desc_el:
+                                job.description = desc_el.get_text(" ", strip=True)
+                            for item in soup.select(".description__job-criteria-item"):
+                                txt = item.get_text(" ", strip=True)
+                                if "seniority level" in txt.lower():
+                                    lvl = txt.replace("Seniority level", "").strip()
+                                    job.experience_level = lvl
+                                    job.raw_data["job_level"] = lvl
+                        time.sleep(0.9)
+                    except Exception:
+                        pass
+
         scored_candidates: List[JobPost] = []
         for job in unique_jobs:
             self.scam_detector.evaluate(job)

@@ -15,7 +15,9 @@ logger = logging.getLogger("JSA.Layer1")
 ROLE_TERMS = [
     "aws", "devops", "cloud", "sre", "site reliability", "platform",
     "infrastructure", "linux", "kubernetes", "docker", "terraform",
-    "ci/cd", "jenkins", "sysadmin", "systems engineer", "release engineer",
+    "ci/cd", "jenkins", "sysadmin", "system admin", "systems engineer",
+    "release engineer", "build engineer", "support engineer", "devsecops",
+    "operations engineer", "it analyst", "graduate engineer trainee",
 ]
 
 # Anywhere in India + Global Remote (A4)
@@ -216,6 +218,50 @@ class CareerPagesCollector(BaseCollector):
         return posts
 
     # ------------------------------------------------------------------
+    def _fetch_amazon_india(self) -> List[JobPost]:
+        """Direct JSON API for Amazon & AWS India career portal (amazon.jobs)."""
+        posts: List[JobPost] = []
+        seen_ids = set()
+        queries = ["Cloud+Support", "DevOps", "AWS+Cloud", "Systems+Engineer"]
+        try:
+            with httpx.Client(timeout=12.0, headers={"User-Agent": "Mozilla/5.0"}) as client:
+                for q in queries:
+                    url = f"https://www.amazon.jobs/en/search.json?base_query={q}&country=IND&sort=recent&result_limit=25"
+                    res = client.get(url)
+                    if res.status_code != 200:
+                        continue
+                    for item in res.json().get("jobs", []):
+                        jid = item.get("id_icims") or item.get("id")
+                        if not jid or jid in seen_ids or item.get("is_manager"):
+                            continue
+                        seen_ids.add(jid)
+                        title = item.get("title", "")
+                        desc = " ".join([
+                            item.get("basic_qualifications", "") or "",
+                            item.get("preferred_qualifications", "") or "",
+                            item.get("description_short", "") or "",
+                            item.get("description", "") or "",
+                        ])
+                        exp_lvl = "Internship / University" if (item.get("is_intern") or item.get("university_job")) else ""
+                        posted_dt = _parse_iso_dt(item.get("posted_date"))
+                        loc = item.get("normalized_location") or item.get("location") or "India"
+                        posts.append(JobPost(
+                            title=title,
+                            company=item.get("company_name") or "Amazon / AWS India",
+                            location=loc,
+                            apply_url=f"https://www.amazon.jobs{item.get('job_path', '')}",
+                            source_layer=1,
+                            source_name="Career Page: Amazon.jobs (India Direct)",
+                            description=desc,
+                            posted_date=posted_dt,
+                            experience_level=exp_lvl,
+                            raw_data=item,
+                        ))
+        except Exception as e:
+            logger.debug(f"Amazon India direct fetch note: {e}")
+        return posts
+
+    # ------------------------------------------------------------------
     def _collect_company(self, comp: Dict[str, str]) -> List[JobPost]:
         name = comp["name"]
         ats = comp.get("ats", "").lower()
@@ -247,7 +293,8 @@ class CareerPagesCollector(BaseCollector):
         errors = 0
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
-            futures = {pool.submit(self._collect_company, comp): comp for comp in self.target_companies}
+            futures = [pool.submit(self._collect_company, comp) for comp in self.target_companies]
+            futures.append(pool.submit(self._fetch_amazon_india))
             for fut in concurrent.futures.as_completed(futures):
                 try:
                     results.extend(fut.result())
@@ -260,5 +307,5 @@ class CareerPagesCollector(BaseCollector):
             new=len(results),
             error="Partial errors" if errors > 0 else None,
         )
-        logger.info(f"[Layer1] Concurrent sweep across {len(self.target_companies)} ATS boards -> {len(results)} India/Remote candidate jobs")
+        logger.info(f"[Layer1] Concurrent sweep across {len(self.target_companies)} ATS boards + Amazon India -> {len(results)} candidate jobs")
         return results

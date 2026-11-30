@@ -11,17 +11,19 @@ from models.job import JobPost
 
 logger = logging.getLogger("JSA.Layer2")
 
-# High-signal pan-India + hub queries covering all target AWS/DevOps/Cloud/SRE/Linux tracks
+# High-yield SHORT 1-2 word search queries!
+# Portal search engines (Indeed/Naukri/Glassdoor) use strict AND matching, so
+# short queries return 5x-10x more listings for downstream scorer filtering.
 SWEEP_PLANS: List[Tuple[str, str]] = [
-    ("AWS DevOps Engineer fresher",         "India"),
-    ("AWS Cloud Support Engineer",          "India"),
-    ("Junior AWS DevOps",                   "India"),
-    ("Site Reliability Engineer AWS",       "India"),
-    ("Linux Administrator AWS",             "India"),
-    ("Platform Infrastructure Engineer AWS","India"),
-    ("AWS Fresher Trainee",                 "Hyderabad"),
-    ("AWS DevOps",                          "Bengaluru"),
-    ("AWS Cloud Engineer",                  "Remote"),
+    ("AWS",                       "India"),
+    ("DevOps",                    "India"),
+    ("Cloud Support",             "India"),
+    ("AWS Fresher",               "India"),
+    ("Site Reliability Engineer", "India"),
+    ("Linux Administrator",       "India"),
+    ("AWS DevOps",                "Hyderabad"),
+    ("AWS DevOps",                "Bengaluru"),
+    ("DevOps AWS",                "Remote"),
 ]
 
 DEFAULT_SITES = ["indeed", "linkedin", "glassdoor", "naukri"]
@@ -55,7 +57,7 @@ class JobSpyCollector(BaseCollector):
         except Exception:
             return None
 
-    def _scrape_site(self, site: str, limit_per_query: int = 20) -> Tuple[List[JobPost], List[str]]:
+    def _scrape_site(self, site: str, limit_per_query: int = 30) -> Tuple[List[JobPost], List[str]]:
         from jobspy import scrape_jobs
         posts: List[JobPost] = []
         errors: List[str] = []
@@ -70,7 +72,7 @@ class JobSpyCollector(BaseCollector):
                     results_wanted=limit_per_query,
                     hours_old=48,
                     country_indeed="India",
-                    linkedin_fetch_description=(site == "linkedin"),
+                    linkedin_fetch_description=False,   # Enriched selectively downstream to avoid 429 & timeouts
                     verbose=0,
                 )
                 if df is not None and not df.empty:
@@ -100,7 +102,7 @@ class JobSpyCollector(BaseCollector):
 
         return posts, errors
 
-    def collect(self, keywords: List[str], locations: List[str], limit: int = 20) -> List[JobPost]:
+    def collect(self, keywords: List[str], locations: List[str], limit: int = 30) -> List[JobPost]:
         try:
             from jobspy import scrape_jobs  # noqa: F401
         except ImportError as exc:

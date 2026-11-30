@@ -15,7 +15,11 @@ class LinkValidator:
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
     }
 
-    MAJOR_PORTAL_DOMAINS = ["indeed.com", "linkedin.com", "glassdoor.com", "naukri.com", "foundit.in"]
+    MAJOR_PORTAL_DOMAINS = [
+        "indeed.", "linkedin.", "glassdoor.", "naukri.",
+        "foundit.", "internshala.com", "unstop.com", "amazon.jobs",
+        "weworkremotely.com", "himalayas.app", "jobicy.com", "remotive.com", "remoteok.com",
+    ]
 
     @classmethod
     def is_link_alive(cls, url: str, timeout: float = 8.0) -> bool:

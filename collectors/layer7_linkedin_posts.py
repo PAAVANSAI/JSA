@@ -35,18 +35,20 @@ HEADERS = {
 }
 
 GUEST_SEARCH_TERMS = [
-    ("AWS DevOps",              "India", "r3600"),
-    ("AWS Fresher",             "India", "r7200"),
-    ("Cloud Support AWS",       "India", "r3600"),
-    ("Junior DevOps AWS",       "India", "r7200"),
-    ("SRE Cloud AWS",           "India", "r3600"),
-    ("Linux Administrator AWS", "India", "r7200"),
+    ("AWS DevOps",                       "India", "r86400"),
+    ("AWS Fresher",                      "India", "r86400"),
+    ("Cloud Support AWS",                "India", "r86400"),
+    ("Junior DevOps",                    "India", "r86400"),
+    ("Site Reliability Engineer AWS",    "India", "r86400"),
+    ("Linux Administrator AWS",          "India", "r86400"),
+    ("AWS OR DevOps",                    "India", "r3600"),
 ]
 
 POST_RSS_QUERIES = [
     'site:linkedin.com/posts "hiring" "aws" ("fresher" OR "0-1" OR "0-2" OR "junior") india when:2d',
     'site:linkedin.com/posts "hiring" "devops" ("fresher" OR "trainee" OR "0-2" OR "walk-in") india when:2d',
-    'site:linkedin.com/posts "aws" "devops" ("hyderabad" OR "bengaluru" OR "remote") hiring when:2d',
+    'site:linkedin.com/posts "aws" "devops" ("hyderabad" OR "bengaluru" OR "remote" OR "chennai" OR "pune") hiring when:2d',
+    '"off campus" ("aws" OR "devops" OR "cloud support") fresher india when:2d',
 ]
 
 
@@ -148,11 +150,18 @@ class LinkedInHiringPostsCollector(BaseCollector):
             logger.debug(f"[Layer7] Guest search error: {exc}")
 
         posts: List[JobPost] = []
-        if stubs:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                for res in pool.map(self._fetch_guest_detail, list(stubs.values())[:20]):
-                    if res:
-                        posts.append(res)
+        for stub in stubs.values():
+            posts.append(JobPost(
+                title=stub["title"],
+                company=stub["company"],
+                location=stub["location"],
+                apply_url=stub["apply_url"],
+                source_layer=7,
+                source_name="LinkedIn Real-Time (<24Hr)",
+                description="",
+                posted_date=stub["posted_date"],
+                raw_data={"linkedin_job_id": stub["job_id"]},
+            ))
         return posts
 
     # ------------------------------------------------------------------
