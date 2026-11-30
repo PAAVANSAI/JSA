@@ -1,14 +1,17 @@
 import csv
 import os
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from models.job import JobPost
+
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
 
 class ApplicationTracker:
     """
-    Maintains a local persistent spreadsheet (applications_tracker.csv) and
-    SQLite database tracking all discovered jobs, application links, and outreach status.
-    Syncs with Google Sheets or Excel easily.
+    Maintains a persistent Excel/Sheets tracker (applications_tracker.csv) and
+    SQLite application_funnel table with IST timestamps and clean UTF-8 handling.
     """
     CSV_PATH = "applications_tracker.csv"
     DB_PATH = "jsa_jobs.db"
@@ -23,8 +26,8 @@ class ApplicationTracker:
         self._init_db()
 
     def _init_csv(self):
-        if not os.path.exists(self.CSV_PATH):
-            with open(self.CSV_PATH, mode='w', newline='', encoding='utf-8-sig') as f:
+        if not os.path.exists(self.CSV_PATH) or os.path.getsize(self.CSV_PATH) == 0:
+            with open(self.CSV_PATH, mode="w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.DictWriter(f, fieldnames=self.FIELDNAMES)
                 writer.writeheader()
 
@@ -48,8 +51,19 @@ class ApplicationTracker:
             """)
             conn.commit()
 
+    def _ensure_trailing_newline(self):
+        """Prevents new CSV rows from gluing onto the previous line if edited externally."""
+        if not os.path.exists(self.CSV_PATH) or os.path.getsize(self.CSV_PATH) == 0:
+            return
+        with open(self.CSV_PATH, "rb+") as f:
+            f.seek(-1, os.SEEK_END)
+            last_byte = f.read(1)
+            if last_byte not in (b"\n", b"\r"):
+                f.write(b"\n")
+
     def log_application(self, job: JobPost, salary_range: str, recruiter_search_url: str):
-        date_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        now_ist = datetime.now(IST)
+        date_str = now_ist.strftime("%Y-%m-%d %H:%M")
         fp = job.fingerprint or job.generate_fingerprint()
 
         # 1. Update SQLite Funnel
@@ -62,11 +76,12 @@ class ApplicationTracker:
             """, (
                 fp, job.company, job.title, job.location, job.match_score,
                 salary_range, job.source_name, job.apply_url, recruiter_search_url,
-                datetime.now()
+                now_ist.strftime("%Y-%m-%d %H:%M:%S")
             ))
             conn.commit()
 
-        # 2. Append to CSV for Excel / Google Sheets
+        # 2. Append cleanly to CSV (use plain utf-8 on append so mid-file BOM is never injected)
+        self._ensure_trailing_newline()
         row = {
             "date_discovered": date_str,
             "company": job.company,
@@ -79,6 +94,6 @@ class ApplicationTracker:
             "recruiter_search_url": recruiter_search_url,
             "status": "Ready to Apply"
         }
-        with open(self.CSV_PATH, mode='a', newline='', encoding='utf-8-sig') as f:
+        with open(self.CSV_PATH, mode="a", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=self.FIELDNAMES)
             writer.writerow(row)

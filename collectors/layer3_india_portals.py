@@ -32,7 +32,7 @@ class IndiaTopPortalsCollector(BaseCollector):
     ]
 
     def __init__(self):
-        super().__init__(name="Internshala + Remote Portals (Remotive/RemoteOK)", layer=3, self_managed_sweep=True)
+        super().__init__(name="Internshala + Unstop + Remote Portals", layer=3, self_managed_sweep=True)
 
     # ------------------------------------------------------------------
     def _fetch_internshala_detail(self, stub: Dict[str, str]) -> JobPost:
@@ -168,18 +168,83 @@ class IndiaTopPortalsCollector(BaseCollector):
         return posts
 
     # ------------------------------------------------------------------
+    def _collect_unstop(self) -> List[JobPost]:
+        posts: List[JobPost] = []
+        seen_ids = set()
+        search_terms = ["aws devops", "cloud engineer", "linux sre"]
+        try:
+            with httpx.Client(timeout=12.0, headers=self.HEADERS, follow_redirects=True) as client:
+                for term in search_terms:
+                    url = (
+                        f"https://unstop.com/api/public/opportunity/search-result"
+                        f"?opportunity=jobs&page=1&per_page=20&searchTerm={term.replace(' ', '%20')}"
+                    )
+                    res = client.get(url)
+                    if res.status_code != 200:
+                        continue
+                    for item in res.json().get("data", {}).get("data", []):
+                        if not item.get("regn_open"):
+                            continue
+                        opp_id = item.get("id")
+                        if opp_id in seen_ids:
+                            continue
+                        seen_ids.add(opp_id)
+
+                        pub_path = item.get("public_url", "")
+                        if not pub_path:
+                            continue
+                        apply_url = f"https://unstop.com/{pub_path.lstrip('/')}"
+                        jd_meta = item.get("jobDetail") or {}
+                        locs = jd_meta.get("locations") or item.get("locations") or ["India"]
+                        loc_str = ", ".join(str(x) for x in locs if x) or "India"
+                        if str(jd_meta.get("type", "")).lower() == "wfh" and "remote" not in loc_str.lower():
+                            loc_str = f"{loc_str} (Remote)"
+
+                        filters = [str(f.get("name", "")) for f in (item.get("filters") or [])]
+                        exp_badge = ", ".join(filters)
+                        skills = [str(s.get("skill_name") or s.get("name") or "") for s in (item.get("required_skills") or [])]
+                        desc = f"{item.get('details', '')} Skills: {', '.join(skills)} Eligible: {exp_badge}"
+
+                        pub_ts = item.get("approved_date") or item.get("updated_at")
+                        posted_dt = None
+                        if pub_ts:
+                            try:
+                                posted_dt = dt_parser.parse(pub_ts)
+                                if posted_dt.tzinfo is None:
+                                    posted_dt = posted_dt.replace(tzinfo=timezone.utc)
+                            except Exception:
+                                pass
+
+                        posts.append(JobPost(
+                            title=item.get("title", ""),
+                            company=(item.get("organisation") or {}).get("name", "Unstop Employer"),
+                            location=loc_str,
+                            apply_url=apply_url,
+                            source_layer=3,
+                            source_name="Unstop (Fresher/Tech Jobs)",
+                            description=desc,
+                            posted_date=posted_dt,
+                            experience_level=exp_badge,
+                            raw_data=jd_meta if isinstance(jd_meta, dict) else {},
+                        ))
+        except Exception as exc:
+            logger.debug(f"[Layer3:Unstop] Note: {exc}")
+        return posts
+
+    # ------------------------------------------------------------------
     def collect(self, keywords: List[str], locations: List[str], limit: int = 50) -> List[JobPost]:
         results: List[JobPost] = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             f1 = pool.submit(self._collect_internshala)
-            f2 = pool.submit(self._collect_remotive)
-            f3 = pool.submit(self._collect_remoteok)
-            for fut in (f1, f2, f3):
+            f2 = pool.submit(self._collect_unstop)
+            f3 = pool.submit(self._collect_remotive)
+            f4 = pool.submit(self._collect_remoteok)
+            for fut in (f1, f2, f3, f4):
                 try:
                     results.extend(fut.result())
                 except Exception as exc:
                     logger.warning(f"[Layer3] Worker error: {exc}")
 
         self.record_run(found=len(results), new=len(results), error=None)
-        logger.info(f"[Layer3] Internshala + Remotive + RemoteOK -> {len(results)} candidate jobs")
+        logger.info(f"[Layer3] Internshala + Unstop + Remotive + RemoteOK -> {len(results)} candidate jobs")
         return results

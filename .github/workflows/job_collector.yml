@@ -39,7 +39,15 @@ jobs:
           MIN_MATCH_SCORE: '60.0'
           MAX_JOB_AGE_HOURS: '48'        # 48 h window so overnight posts are never missed
         run: |
-          python main.py --sweep-all
+          set -o pipefail
+          python main.py --sweep-all 2>&1 | tee cycle.log
+          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            echo "## 🚀 JSA Cloud Sweep Report" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 30 cycle.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          rm -f cycle.log
 
       - name: Commit Updated Seen Database
         run: |

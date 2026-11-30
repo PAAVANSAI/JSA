@@ -1,4 +1,5 @@
 import concurrent.futures
+import html
 import logging
 from typing import List, Dict, Any
 from models.job import JobPost, CollectorHealth
@@ -219,14 +220,14 @@ class UnifiedInboxManager:
         if enriched_qualified:
             self.notifier.send_digest_alert(enriched_qualified)
 
-            # Send the tailored PDF document for the highest-scoring job in this cycle
-            top_job = max(enriched_qualified, key=lambda x: x["job"].match_score)
-            caption = (
-                f"📄 <b>Tailored Resume: {top_job['job'].company}</b>\n"
-                f"Role: {top_job['job'].title} ({top_job['job'].match_score:.0f}% match)\n"
-                f"<i>Ready to download & submit!</i>"
-            )
-            self.notifier.send_pdf_document(top_job["pdf_path"], caption)
+            # Send tailored PDF resumes for up to the top 3 highest-scoring matches
+            for rank, item in enumerate(enriched_qualified[:3], 1):
+                caption = (
+                    f"📄 <b>Tailored Resume (#{rank}): {html.escape(item['job'].company)}</b>\n"
+                    f"Role: {html.escape(item['job'].title)} ({item['job'].match_score:.0f}% match)\n"
+                    f"<i>Skills &amp; projects reordered for this JD — ready to submit!</i>"
+                )
+                self.notifier.send_pdf_document(item["pdf_path"], caption)
 
         # 5. Heartbeat logged locally
         self.notifier.send_daily_heartbeat(health_reports)

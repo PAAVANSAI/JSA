@@ -134,10 +134,10 @@ class MatchScorer:
             return False, f"Experience level metadata is '{exp_meta}'", 0.0, ""
 
         if job.raw_data and isinstance(job.raw_data, dict):
-            min_amt = job.raw_data.get("min_amount")
-            interval = str(job.raw_data.get("interval", "")).lower()
+            min_amt = job.raw_data.get("min_amount") or job.raw_data.get("min_salary")
+            interval = str(job.raw_data.get("interval") or job.raw_data.get("pay_in") or "").lower()
             currency = str(job.raw_data.get("currency", "INR")).upper()
-            if min_amt and interval == "yearly" and currency in ("INR", ""):
+            if min_amt and interval in ("yearly", "annually") and ("INR" in currency or "RUPEE" in currency or currency == ""):
                 try:
                     if float(min_amt) >= 1100000.0 and not any(
                         f in title_lower for f in ["fresher", "trainee", "intern", "graduate"]

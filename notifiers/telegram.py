@@ -93,6 +93,8 @@ class TelegramNotifier:
             safe_verdict = html.escape(getattr(job, "experience_verdict", "0–2 Years (Fresher / Entry-Level)"))
             skills_list = getattr(job, "matched_skills", []) or []
             skills_line = f"🛠 <b>Matched Stack:</b> {', '.join(html.escape(s) for s in skills_list)}\n" if skills_list else ""
+            recruiter_email = pitch.get("recruiter_email")
+            email_line = f"📧 <b>Direct HR Email:</b> <code>{html.escape(recruiter_email)}</code>\n" if recruiter_email else ""
 
             card = (
                 f"📌 <b>{idx}. {safe_title}</b>\n"
@@ -104,7 +106,8 @@ class TelegramNotifier:
                 f"🎯 <b>Match Score: {job.match_score:.0f}%</b>  •  📡 <i>{source_badge}</i>"
                 f"</blockquote>\n\n"
                 f"🔗 <b><a href='{html.escape(job.apply_url)}'>APPLY DIRECTLY (Official Board) ↗</a></b>\n"
-                f"👔 <b><a href='{html.escape(pitch['linkedin_search_url'])}'>FIND HIRING MANAGERS ON LINKEDIN ↗</a></b>\n\n"
+                f"👔 <b><a href='{html.escape(pitch['linkedin_search_url'])}'>FIND HIRING MANAGERS ON LINKEDIN ↗</a></b>\n"
+                f"{email_line}\n"
                 f"💬 <b>1-Tap Cold Outreach Pitch (Tap below to copy):</b>\n"
                 f"<code>{safe_dm}</code>\n\n"
                 f"──────────────────────────\n"
